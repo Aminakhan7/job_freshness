@@ -1,0 +1,4 @@
+# Normalize line endings so Windows, Linux and macOS checkouts behave identically.
+* text=auto eol=lf
+*.gem binary
+*.png binary

@@ -1,0 +1,13 @@
+# Isolated SQLite database inside this folder. Set DATABASE_URL to use PostgreSQL instead.
+default: &default
+  adapter: sqlite3
+  pool: 10
+  timeout: 5000
+
+development:
+  <<: *default
+  database: storage/development.sqlite3
+
+test:
+  <<: *default
+  database: storage/test.sqlite3

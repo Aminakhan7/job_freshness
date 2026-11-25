@@ -1,0 +1,58 @@
+# Dependencies / Bundler
+# The gem's lockfile is not committed (CI tests a Rails version matrix);
+# the demo application's lockfile (demo/Gemfile.lock) IS committed.
+.bundle/
+/vendor/
+/Gemfile.lock
+/demo/vendor/
+
+# Build artifacts
+/pkg/
+*.gem
+/coverage/
+/doc/
+/.yardoc/
+
+# Runtime / temp
+/tmp/
+/log/
+*.log
+*.tmp
+.rspec_status
+/benchmark/results/
+
+# Databases
+*.sqlite3
+*.sqlite3-*
+*.db
+*.dump
+
+# Secrets / credentials / keys -- never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+id_rsa*
+id_ecdsa*
+id_ed25519*
+.ssh*/
+config/master.key
+config/credentials/*.key
+.gem/credentials
+credentials.json
+
+# Local toolchains (defensive)
+.toolchain/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~

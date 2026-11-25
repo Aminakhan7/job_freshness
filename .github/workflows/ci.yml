@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Ruby ${{ matrix.ruby }} / Rails ${{ matrix.rails }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Rails 8.x requires Ruby >= 3.2.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        ruby: ["3.2", "3.3", "3.4"]
+        rails: ["8.1"]
+        include:
+          - { os: ubuntu-latest, ruby: "3.1", rails: "7.1" } # oldest supported Ruby + Rails
+          - { os: ubuntu-latest, ruby: "3.2", rails: "7.1" }
+          - { os: ubuntu-latest, ruby: "3.3", rails: "7.2" }
+          - { os: ubuntu-latest, ruby: "3.4", rails: "8.0" }
+    env:
+      RAILS_VERSION: ${{ matrix.rails }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - run: bundle exec rspec
+      - run: gem build job_freshness.gemspec
+
+  demo:
+    name: Demo app (Sidekiq fake mode) / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: demo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+          working-directory: demo
+      - run: bundle exec ruby bin/scenario all
+
+  postgres:
+    name: PostgreSQL compatibility
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres # throwaway CI service container
+          POSTGRES_DB: job_freshness_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      BUNDLE_WITH: postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/job_freshness_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - run: bundle exec rspec
+
+  sidekiq-redis:
+    name: Real Sidekiq worker + Redis
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      REDIS_URL: redis://localhost:6379/15
+      JF_DEMO_REDIS_URL: redis://localhost:6379/14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Gem specs with an embedded Sidekiq server
+        run: bundle exec rspec spec/integration/sidekiq_spec.rb
+      - name: Install demo bundle
+        working-directory: demo
+        run: bundle install
+      - name: Demo scenarios against a separate `sidekiq` worker process
+        working-directory: demo
+        run: |
+          bundle exec ruby bin/rails db:prepare
+          bundle exec sidekiq > sidekiq.log 2>&1 &
+          echo $! > sidekiq.pid
+          sleep 5
+          bundle exec ruby bin/scenario A B C E F G
+      - name: Sidekiq worker log
+        if: always()
+        working-directory: demo
+        run: |
+          kill "$(cat sidekiq.pid)" || true
+          cat sidekiq.log || true

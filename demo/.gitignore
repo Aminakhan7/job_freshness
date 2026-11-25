@@ -1,0 +1,16 @@
+/.bundle/
+/vendor/
+/log/
+/tmp/
+/storage/*
+!/storage/.keep
+*.sqlite3
+*.sqlite3-*
+.env
+.env.*
+config/master.key
+config/credentials/*.key
+*.pem
+*.key
+.DS_Store
+Thumbs.db

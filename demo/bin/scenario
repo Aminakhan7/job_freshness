@@ -1,0 +1,22 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Usage (PowerShell, from job_freshness\demo):
+#   bundle exec ruby bin/scenario all        # or: A B C ...
+# Real Sidekiq + Redis (dedicated, disposable Redis only):
+#   $env:JF_DEMO_REDIS_URL = "redis://127.0.0.1:6390/0"; bundle exec ruby bin/scenario all
+
+real = !ENV["JF_DEMO_REDIS_URL"].to_s.strip.empty?
+require "sidekiq"
+unless real
+  require "sidekiq/testing"
+  Sidekiq::Testing.fake!
+end
+
+require_relative "../config/environment"
+require_relative "../lib/demo/scenarios"
+
+context = ActiveRecord::Base.connection_pool.migration_context
+context.migrate if context.needs_migration?
+
+exit Demo::Scenarios.new(real: real).run(ARGV)
