@@ -13,6 +13,9 @@ gem "activerecord", *rails_requirement
 gem "activesupport", *rails_requirement
 gem "railties", *rails_requirement # Railtie spec only (separate process); not a runtime dependency
 
+# Older ActiveSupport JSON encoders pass quirks_mode, removed in JSON 3.
+gem "json", "< 3" if rails_version && Gem::Version.new(rails_version) < Gem::Version.new("8.1")
+
 gem "rake", "~> 13.0"
 gem "rspec", "~> 3.13"
 gem "sidekiq", ">= 7.3" # 7.3+ ships Sidekiq::ActiveJob::Wrapper and configure_embed

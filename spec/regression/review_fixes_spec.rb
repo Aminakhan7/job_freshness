@@ -107,7 +107,13 @@ RSpec.describe "code review regressions" do
         Order.where(id: order.id).find_each { |o| o.status } # more cache warming (same-SQL reads)
         # Simulate a change by another process: a raw write on a separate connection-level path
         # that does not clear this connection's query cache.
-        Order.connection.raw_connection.execute("UPDATE orders SET status = 'cancelled' WHERE id = #{order.id}")
+        connection = Order.connection
+        sql = "UPDATE orders SET status = 'cancelled' WHERE id = #{order.id}"
+        if connection.adapter_name == "PostgreSQL"
+          connection.raw_connection.exec(sql)
+        else
+          connection.raw_connection.execute(sql)
+        end
         expect(Order.find(order.id).status).to eq("confirmed") # proves the cache now serves stale data
         QUEUE.drain
       end

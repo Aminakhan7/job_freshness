@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
 require "sidekiq"
-require "active_job/queue_adapters/sidekiq_adapter"
+# Load Sidekiq's adapter explicitly when Rails also ships a file with this name.
+require File.join(Gem.loaded_specs.fetch("sidekiq").full_gem_path,
+                  "lib/active_job/queue_adapters/sidekiq_adapter")
+require "sidekiq/api"
 require "sidekiq/testing"
 
 class SidekiqConfirmationJob < ActiveJob::Base
@@ -89,7 +92,7 @@ RSpec.describe "Sidekiq worker with real Redis (embedded server)", if: ENV["REDI
 
   before(:context) do
     @server = Sidekiq.configure_embed do |config|
-      config.redis = { url: ENV.fetch("REDIS_URL") }
+      # Sidekiq reads REDIS_URL when the shared client pool is first created.
       config.queues = [QUEUE_NAME]
       config.concurrency = 1
       config.average_scheduled_poll_interval = 1
@@ -126,7 +129,7 @@ RSpec.describe "Sidekiq worker with real Redis (embedded server)", if: ENV["REDI
     expect(scheduled_metadata).to all(include("fp")) # snapshot stored in Redis
     stale.update!(status: "cancelled")
 
-    wait_for("2 decisions") { EventLog.decisions.size >= 2 }
+    wait_for("2 decisions and fresh job completion") { EventLog.decisions.size >= 2 && Performed.calls.any? }
     expect(EventLog.decisions.map { |d| [d[:record], d[:status]] })
       .to contain_exactly(["Order##{fresh.id}", :fresh], ["Order##{stale.id}", :stale])
     expect(Performed.calls.map(&:last)).to eq([fresh.id])
