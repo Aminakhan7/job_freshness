@@ -230,7 +230,20 @@ RSpec.describe "ActiveJob lifecycle integration" do
       FlakyJob.perform_later(order)
       configure(enabled: true)
       QUEUE.perform_next
-      expect(stored_metadata).to be_nil
+      expect(QUEUE.payloads.fetch(0)).not_to have_key("job_freshness")
+    end
+
+    { "null" => nil, "false" => false }.each do |label, value|
+      it "preserves explicit #{label} metadata across a monitor-mode retry" do
+        configure(mode: :monitor)
+        FlakyJob.perform_later(order)
+        QUEUE.mutate_next { |data| data["job_freshness"] = value }
+
+        QUEUE.perform_next
+
+        expect(last_decision).to include(status: :invalid, action: :perform, reason: :corrupted)
+        expect(QUEUE.payloads.fetch(0)).to include("job_freshness" => value, "executions" => 1)
+      end
     end
   end
 
@@ -363,6 +376,8 @@ RSpec.describe "ActiveJob lifecycle integration" do
     end
 
     {
+      "explicit null metadata" => [->(d) { d["job_freshness"] = nil }, :corrupted],
+      "explicit false metadata" => [->(d) { d["job_freshness"] = false }, :corrupted],
       "garbage metadata" => [->(d) { d["job_freshness"] = "garbage" }, :corrupted],
       "unsupported version" => [->(d) { d["job_freshness"]["v"] = 99 }, :unsupported_version],
       "tampered fingerprint" => [->(d) { d["job_freshness"]["fp"]["status"] = "0" * 64 }, :integrity_check_failed],
