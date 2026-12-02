@@ -261,6 +261,33 @@ RSpec.describe "ActiveJob lifecycle integration" do
       expect(last_decision).to include(status: :record_missing, action: :raise)
     end
 
+    it "discards a missing record when the snapshot was signed with an accepted previous key" do
+      OrderConfirmationJob.perform_later(order)
+      configure(secret: OTHER_SECRET, previous_secrets: [TEST_SECRET])
+      order.destroy!
+
+      expect { QUEUE.drain }.not_to raise_error
+      expect(last_decision).to include(status: :record_missing, action: :skip)
+    end
+
+    {
+      "an invalid seal" => -> { QUEUE.mutate_next { |payload| payload.fetch("job_freshness")["seal"] = "0" * 64 } },
+      "a retired signing key" => -> { configure(secret: OTHER_SECRET) },
+      "an unavailable signing key" => -> { configure(secret: nil, secret_provider: -> { raise IOError, "key unavailable" }) }
+    }.each do |label, invalidate|
+      it "preserves the deserialization error for a missing record with #{label}" do
+        OrderConfirmationJob.perform_later(order)
+        instance_exec(&invalidate)
+        order.destroy!
+
+        expect { QUEUE.drain }.to raise_error(ActiveJob::DeserializationError) { |error|
+          expect(error.cause).to be_a(ActiveRecord::RecordNotFound)
+        }
+        expect(EventLog.decisions).to be_empty
+        expect(Performed.calls).to be_empty
+      end
+    end
+
     it "lets an application's own discard_on DeserializationError take precedence" do
       DiscardingJob.perform_later(order)
       order.destroy!
