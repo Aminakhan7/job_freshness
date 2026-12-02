@@ -151,12 +151,14 @@ module JobFreshness
         watch = job.class.job_freshness_watch
         return false unless watch && JobFreshness.enabled? && job.job_freshness_deserialized?
 
-        snapshot = begin
-          Serialization.load(job.job_freshness_metadata)
-        rescue Serialization::InvalidMetadata
-          nil
+        begin
+          snapshot = Serialization.load(job.job_freshness_metadata)
+          key = JobFreshness.configuration.keyring.find(snapshot.key_id)
+          return false unless key && snapshot.seal_valid?(key)
+        rescue StandardError
+          # Preserve the original deserialization error if verification fails.
+          return false
         end
-        return false unless snapshot
 
         decision =
           if RecordResolver.missing_record_error?(error, snapshot.gid)
