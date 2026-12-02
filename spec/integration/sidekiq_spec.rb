@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "sidekiq"
+# Sidekiq 7 defines its ActiveJob wrapper in the Rails integration.
+require "sidekiq/rails" if Gem.loaded_specs.fetch("sidekiq").version < Gem::Version.new("8")
 # Load Sidekiq's adapter explicitly when Rails also ships a file with this name.
 require File.join(Gem.loaded_specs.fetch("sidekiq").full_gem_path,
                   "lib/active_job/queue_adapters/sidekiq_adapter")
@@ -26,10 +28,11 @@ class SidekiqFlakyJob < SidekiqConfirmationJob
   end
 end
 
-# Uses Sidekiq's real client (strict JSON args) and Sidekiq::ActiveJob::Wrapper,
+# Uses Sidekiq's real client (strict JSON args) and the configured adapter's wrapper,
 # with Sidekiq::Testing's in-memory queue instead of Redis.
 RSpec.describe "Sidekiq adapter (Sidekiq::Testing fake mode)" do
   let!(:order) { create_order }
+  let(:wrapper) { SidekiqConfirmationJob.queue_adapter.class::JobWrapper }
 
   around { |example| Sidekiq::Testing.fake! { example.run } }
   before { Sidekiq::Job.clear_all }
@@ -37,38 +40,38 @@ RSpec.describe "Sidekiq adapter (Sidekiq::Testing fake mode)" do
   it "executes fresh jobs and skips stale ones" do
     SidekiqConfirmationJob.perform_later(order)
     SidekiqConfirmationJob.perform_later(order)
-    jobs = Sidekiq::ActiveJob::Wrapper.jobs
+    jobs = wrapper.jobs
     expect(jobs.size).to eq(2)
     expect(jobs.first["args"].first["job_freshness"]).to include("v" => 1, "fp" => hash_including("status"))
 
-    Sidekiq::ActiveJob::Wrapper.perform_one
+    wrapper.perform_one
     order.update!(status: "cancelled")
-    Sidekiq::ActiveJob::Wrapper.perform_one
+    wrapper.perform_one
     expect(Performed.jobs).to eq(["SidekiqConfirmationJob"])
     expect(EventLog.decisions.map { |d| d[:status] }).to eq(%i[fresh stale])
   end
 
   it "preserves the snapshot through ActiveJob retries re-enqueued via Sidekiq" do
     SidekiqFlakyJob.perform_later(order)
-    original = Sidekiq::ActiveJob::Wrapper.jobs.first["args"].first["job_freshness"]
-    Sidekiq::ActiveJob::Wrapper.perform_one # fails, retry_on re-enqueues
-    retried = Sidekiq::ActiveJob::Wrapper.jobs.first["args"].first
+    original = wrapper.jobs.first["args"].first["job_freshness"]
+    wrapper.perform_one # fails, retry_on re-enqueues
+    retried = wrapper.jobs.first["args"].first
     expect(retried["job_freshness"]).to eq(original)
     expect(retried["executions"]).to eq(1)
     order.update!(status: "cancelled")
-    Sidekiq::ActiveJob::Wrapper.drain
+    wrapper.drain
     expect(Performed.calls).to be_empty
   end
 
   it "captures snapshots for perform_all_later (push_bulk)" do
     ActiveJob.perform_all_later([SidekiqConfirmationJob.new(order), SidekiqConfirmationJob.new(order)])
-    expect(Sidekiq::ActiveJob::Wrapper.jobs.map { |j| j["args"].first["job_freshness"] }).to all(include("fp"))
+    expect(wrapper.jobs.map { |j| j["args"].first["job_freshness"] }).to contain_exactly(include("fp"), include("fp"))
   end
 
   it "skips deleted records in enforce mode" do
     SidekiqConfirmationJob.perform_later(order)
     order.destroy!
-    expect { Sidekiq::ActiveJob::Wrapper.drain }.not_to raise_error
+    expect { wrapper.drain }.not_to raise_error
     expect(last_decision[:status]).to eq(:record_missing)
   end
 end
@@ -98,12 +101,16 @@ RSpec.describe "Sidekiq worker with real Redis (embedded server)", if: ENV["REDI
       config.average_scheduled_poll_interval = 1
       config.logger.level = Logger::WARN
     end
-    Sidekiq::Testing.disable! { @server.run }
+    # The scheduled poller and retry middleware run on background threads.
+    Sidekiq::Testing.disable!
+    @server.run
   end
 
-  after(:context) { @server&.stop }
-
-  around { |example| Sidekiq::Testing.disable! { example.run } }
+  after(:context) do
+    @server&.stop
+  ensure
+    Sidekiq::Testing.fake!
+  end
 
   before do
     Sidekiq::Queue.new(QUEUE_NAME).clear
