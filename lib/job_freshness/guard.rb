@@ -56,6 +56,12 @@ module JobFreshness
 
     def serialize
       data = super
+      if job_freshness_deserialized?
+        return data unless job_freshness_metadata_present?
+
+        return data.merge(Serialization::KEY => job_freshness_metadata)
+      end
+
       watch = self.class.job_freshness_watch
       return data unless watch
 
@@ -66,6 +72,7 @@ module JobFreshness
     def deserialize(job_data)
       super
       @job_freshness_deserialized = true
+      @job_freshness_metadata_present = job_data.key?(Serialization::KEY)
       @job_freshness_metadata = job_data[Serialization::KEY]
     end
 
@@ -83,11 +90,12 @@ module JobFreshness
     # True when this instance was rebuilt from a payload (i.e. it was enqueued).
     def job_freshness_deserialized? = @job_freshness_deserialized == true
 
+    def job_freshness_metadata_present? = @job_freshness_metadata_present == true
+
     private
 
     def job_freshness_metadata_for_payload(watch)
-      # Never regenerate: retried/deserialized jobs keep the original snapshot (or lack of one).
-      return @job_freshness_metadata if @job_freshness_deserialized || @job_freshness_metadata
+      return @job_freshness_metadata if @job_freshness_metadata
       return nil unless JobFreshness.enabled?
 
       @job_freshness_metadata = Guard.capture(self, watch)
@@ -125,7 +133,7 @@ module JobFreshness
 
       def evaluate(job, watch)
         return Decision.build(:not_enqueued) unless job.job_freshness_deserialized?
-        return Decision.build(:legacy, reason: :missing_snapshot) if job.job_freshness_metadata.nil?
+        return Decision.build(:legacy, reason: :missing_snapshot) unless job.job_freshness_metadata_present?
 
         snapshot = Serialization.load(job.job_freshness_metadata)
         key = JobFreshness.configuration.keyring.find(snapshot.key_id)
