@@ -117,12 +117,17 @@ class UnguardedJob < ActiveJob::Base
 end
 
 # enqueue_after_transaction_commit: Rails 7.2+ (boolean values from Rails 8.0).
-DEFERRED_ENQUEUE_SUPPORTED = ActiveJob.gem_version >= Gem::Version.new("8.0")
+DEFERRED_ENQUEUE_SUPPORTED = ActiveJob.gem_version >= Gem::Version.new("7.2")
+BOOLEAN_ENQUEUE_POLICY = ActiveJob.gem_version >= Gem::Version.new("8.0")
 
 class DeferredConfirmationJob < OrderConfirmationJob
-  self.enqueue_after_transaction_commit = true if DEFERRED_ENQUEUE_SUPPORTED
+  if DEFERRED_ENQUEUE_SUPPORTED
+    self.enqueue_after_transaction_commit = BOOLEAN_ENQUEUE_POLICY ? true : :always
+  end
 end
 
 class ImmediateConfirmationJob < OrderConfirmationJob
-  self.enqueue_after_transaction_commit = false if respond_to?(:enqueue_after_transaction_commit=)
+  if DEFERRED_ENQUEUE_SUPPORTED
+    self.enqueue_after_transaction_commit = BOOLEAN_ENQUEUE_POLICY ? false : :never
+  end
 end

@@ -87,6 +87,19 @@ end
   `JobFreshness::ConfigurationError` and the previous configuration stays in effect.
   Individual setters also validate before assigning.
 
+### Adopting with an existing queue
+
+1. Deploy in monitor mode to producers and workers. Keep
+   `on_missing_snapshot: :perform` while old payloads remain. Jobs queued before
+   installation or while the guard was disabled are legacy jobs.
+2. Inspect ready, scheduled, and retry queues. Include jobs you intend to replay
+   from a dead-job set. Observe freshness decisions and resolve unexpected
+   capture errors or unknown keys before enabling enforce.
+3. Enable enforce when the monitored decisions match your expectations. Keep
+   the legacy policy at `:perform` until the old backlog has drained or you
+   have explicitly decided how to handle each remaining legacy job. Changing
+   it to `:skip` discards those jobs in enforce mode.
+
 ## What happens when
 
 | Situation at perform time | enforce | monitor |
@@ -150,7 +163,8 @@ ActiveJob resolves GlobalID arguments **before** any perform callback. A deleted
 `record_missing` only when the cause is `ActiveRecord::RecordNotFound` for the **watched**
 record (same model and id as in the snapshot).
 
-- enforce: the job is discarded.
+- enforce: the job is discarded when its snapshot seal verifies with an accepted key.
+  If verification fails, the original deserialization error propagates.
 - monitor: ActiveJob's normal behaviour (the error propagates).
 - Any other cause, such as connection errors or a different argument missing, is re-raised
   unchanged.
@@ -192,12 +206,15 @@ are captured. This is tested with a JSON adapter and Sidekiq's `push_bulk` (fake
   stable across restarts and processes, and survives `JobFreshness.reset_configuration!`.
 - **Secret outside Rails.** Set `config.secret` (at least 32 bytes). Never generate a random
   secret at boot.
-- **Rotation.**
-  - Rotating `secret_key_base`: put the old value in `config.previous_secret_key_bases`.
-  - Rotating an explicit `config.secret`: put the old value in `config.previous_secrets`.
-  - Keep the old values until every job enqueued before the rotation has run.
-  - A snapshot made with an unknown secret is `invalid` (enforce raises `ValidationError`),
-    never `stale` and never silently executed.
+- **Rotation.** Deploy the new key as an accepted verification key on all
+  workers and producers before any process signs with it. Use
+  `previous_secrets` for explicit signing keys or `previous_secret_key_bases`
+  for Rails-derived keys. Then switch the current key and keep the old key
+  accepted. Retain both through the lifetime of ready, scheduled, retry, and
+  replayable jobs signed with either key, and through the rollback window.
+  During rollback, keep both keys accepted and restore the old current key if
+  necessary. An unknown key is invalid when the job reaches the freshness
+  check. Restore verification access before retrying affected jobs.
 - **Scope.** JobFreshness protects only its own metadata. Your job arguments are serialized by
   ActiveJob as before.
 
@@ -234,12 +251,19 @@ Routine events use `config.log_level`. `stale` and `record_missing` log at WARN;
 
 | Component | Declared support | Verified so far |
 |---|---|---|
-| Ruby | >= 3.1 | 3.4 (Windows x64-mingw-ucrt) |
-| ActiveJob / Rails | 7.1 – 8.x | 8.1.4.1 |
-| SQLite | yes | sqlite3 gem 2.10 |
-| PostgreSQL | expected | **not verified** (CI job prepared) |
-| Sidekiq | >= 7.3 | 8.0.10 client + wrapper (fake mode); **real worker + Redis not verified** (CI job prepared) |
-| Linux / macOS | expected | **not verified** (CI matrix prepared) |
+| Ruby | >= 3.1 | CI covers 3.1, 3.2, 3.3, and 3.4 in the Rails combinations below |
+| ActiveJob / Rails | 7.1–8.x | CI covers 7.1, 7.2, 8.0, and 8.1. Rails 8 requires Ruby >= 3.2. |
+| SQLite | yes | Lifecycle suite on the Ruby/Rails CI matrix |
+| PostgreSQL | yes | Full suite on PostgreSQL 16 in CI |
+| Sidekiq | >= 7.3 through ActiveJob | Fake adapter specs and a real worker with Redis 7 in CI |
+| OS | Linux, macOS, Windows | Rails 8.1 matrix on all three. Older Rails matrix jobs run on Linux. |
+
+Use security-patched Rails releases. Some older ActiveSupport patches, including
+8.0.5.1, pass an option removed in JSON 3 and can fail JSON column writes with
+`unknown keyword: quirks_mode`. Upgrade Rails to a patch that supports JSON 3.
+If you must stay on an affected Rails patch, use `gem "json", "< 3"` in the
+application Gemfile until you can upgrade. Clean consumer installs with Rails
+7.2.4 and 8.1.4.1 passed the watched-JSON smoke test with JSON 3.2.0.
 
 The gem has no OS-specific code. It uses JSON-native payload values, so any ActiveJob adapter
 that persists the full `job.serialize` hash should work; adapters that rebuild payloads
