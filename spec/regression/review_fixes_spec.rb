@@ -121,6 +121,44 @@ RSpec.describe "code review regressions" do
     end
   end
 
+  describe "monitor mode in a caller-owned PostgreSQL transaction", if: Order.connection.adapter_name == "PostgreSQL" do
+    before { configure(mode: :monitor) }
+
+    def expect_transaction_to_commit
+      marker = nil
+      Order.transaction do
+        marker = create_order
+        connection = Order.connection
+        # Keep the model's cached column definition so the freshness SELECT reaches PostgreSQL.
+        Order.columns_hash.fetch("status")
+        connection.execute("ALTER TABLE orders RENAME COLUMN status TO temporarily_unavailable")
+        # Deserialization uses SELECT * and must not reuse a plan for the original columns.
+        connection.unprepared_statement { yield }
+        expect(connection.select_value("SELECT 1")).to eq(1)
+        connection.execute("ALTER TABLE orders RENAME COLUMN temporarily_unavailable TO status")
+      end
+      expect(Order.exists?(marker.id)).to be(true)
+    end
+
+    it "reports an unavailable snapshot at immediate enqueue and preserves the transaction" do
+      expect_transaction_to_commit do
+        ImmediateConfirmationJob.perform_later(order)
+        expect(stored_metadata).to eq("v" => 1, "unavailable" => "ActiveRecord::StatementInvalid")
+        expect(EventLog.snapshots.last).to include(status: :unavailable, reason: "ActiveRecord::StatementInvalid")
+      end
+    end
+
+    it "reports the failed execution check, runs the job and preserves the transaction" do
+      OrderConfirmationJob.perform_later(order)
+
+      expect_transaction_to_commit do
+        QUEUE.drain
+        expect(last_decision).to include(status: :error, action: :perform, reason: "ActiveRecord::StatementInvalid")
+        expect(Performed.calls).to eq([["OrderConfirmationJob", 1, order.id]])
+      end
+    end
+  end
+
   describe "H2: skipped jobs run no business perform callbacks" do
     before { Trace.clear }
 
