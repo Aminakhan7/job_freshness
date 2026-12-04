@@ -60,14 +60,30 @@ module JobFreshness
       validate!(record)
       model = record.class
       columns = attributes.map { |attr| column_for(model, attr) }
-      rows = model.uncached do
-        model.unscoped.where(model.primary_key => record.id).limit(1).pluck(*columns.map(&:to_sym))
+      rows = with_monitor_savepoint(model) do
+        model.uncached do
+          model.unscoped.where(model.primary_key => record.id).limit(1).pluck(*columns.map(&:to_sym))
+        end
       end
       raise RecordMissingError, "#{model.name} record no longer exists in the database" if rows.empty?
 
       row = columns.size == 1 ? [rows.first] : rows.first
       attributes.zip(row).to_h
     end
+
+    def with_monitor_savepoint(model)
+      return yield unless JobFreshness.configuration.monitor?
+
+      model.connection_pool.with_connection do |connection|
+        if connection.adapter_name == "PostgreSQL" && connection.transaction_open?
+          # Let the query error escape so ActiveRecord rolls back before Guard rescues it.
+          connection.transaction(requires_new: true) { yield }
+        else
+          yield
+        end
+      end
+    end
+    private_class_method :with_monitor_savepoint
 
     def column_for(model, attr)
       name = model.respond_to?(:attribute_alias?) && model.attribute_alias?(attr) ? model.attribute_alias(attr) : attr
