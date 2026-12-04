@@ -259,7 +259,7 @@ Routine events use `config.log_level`. `stale` and `record_missing` log at WARN;
 | OS | Linux, macOS, Windows | Rails 8.1 matrix on all three. Older Rails matrix jobs run on Linux. |
 
 Use security-patched Rails releases. Some older ActiveSupport patches, including
-8.0.5.1, pass an option removed in JSON 3 and can fail JSON column writes with
+8.0.5.1 and 8.0.5.2, pass an option removed in JSON 3 and can fail JSON column writes with
 `unknown keyword: quirks_mode`. Upgrade Rails to a patch that supports JSON 3.
 If you must stay on an affected Rails patch, use `gem "json", "< 3"` in the
 application Gemfile until you can upgrade. Clean consumer installs with Rails
