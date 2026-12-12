@@ -1,5 +1,9 @@
 # JobFreshness
 
+[![Gem Version](https://img.shields.io/gem/v/job_freshness)](https://rubygems.org/gems/job_freshness)
+[![CI](https://github.com/Aminakhan7/job_freshness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Aminakhan7/job_freshness/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.txt)
+
 **Business-state-aware background jobs for Ruby on Rails.**
 
 JobFreshness stops ActiveJob jobs from performing outdated business actions. When a job is
@@ -8,9 +12,7 @@ fingerprints of them in the job payload. Right before the job runs, it reads the
 database again and compares. If they differ, the job is stale: it is skipped (enforce mode)
 or reported (monitor mode).
 
-> Status: 0.1.0, unreleased. See
-> [PROGRESS.md](https://github.com/Aminakhan7/job_freshness/blob/main/PROGRESS.md) for
-> exactly what has and has not been verified.
+> Status: v0.1.0 is available on [RubyGems](https://rubygems.org/gems/job_freshness).
 
 ## The problem
 
